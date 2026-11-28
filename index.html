@@ -6,6 +6,7 @@
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="referrer" content="no-referrer">
 <title>受保護的頁面</title>
+<link rel="icon" href="data:,">
 <style>
   :root { --bg:#f7f7f5; --fg:#1d1d1b; --muted:#5f5f5a; --card:#ffffff; --line:#d9d9d4; --accent:#1f5fa8; --accent-fg:#ffffff; --err:#a3261b; --warn-bg:#fff4e0; --warn-fg:#6b4200; }
   @media (prefers-color-scheme: dark) {
@@ -39,10 +40,11 @@
   .meta { color:var(--muted); margin:0 0 10px; }
   video { width:100%; max-height:70vh; background:#000; border-radius:6px; display:none; }
   video.ready { display:block; }
-  .row { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-  progress { flex:1; min-width:120px; height:10px; display:none; }
-  .status { color:var(--muted); font-size:.95rem; }
-  .status.err { color:var(--err); }
+  .ph { aspect-ratio:16/9; max-height:70vh; background:#111; border-radius:6px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; padding:16px; }
+  .ph progress { width:60%; max-width:320px; height:10px; }
+  .ph progress[hidden], .ph button[hidden] { display:none; }
+  .ph .status { color:#d6d6d2; font-size:.95rem; }
+  .ph .status.err { color:#ff9a90; }
 </style>
 </head>
 <body>
@@ -102,28 +104,32 @@
     $("gate").remove();
     var app = $("app");
     app.innerHTML = m.html;
-    m.clips.forEach(function (c) {
+    var items = m.clips.map(function (c) {
       var s = document.createElement("section"); s.className = "clip"; s.id = c.id;
       var h = document.createElement("h3"); h.textContent = c.label;
       var meta = document.createElement("p"); meta.className = "meta"; meta.textContent = c.time + "｜" + c.note;
-      var row = document.createElement("div"); row.className = "row";
-      var btn = document.createElement("button"); btn.type = "button";
-      btn.textContent = "載入影片（" + (c.size / 1048576).toFixed(1) + " MB）";
+      var ph = document.createElement("div"); ph.className = "ph";
+      var st = document.createElement("span"); st.className = "status"; st.textContent = "等待載入…";
       var prog = document.createElement("progress"); prog.max = 1; prog.value = 0;
-      var st = document.createElement("span"); st.className = "status";
+      var retry = document.createElement("button"); retry.type = "button"; retry.textContent = "重試"; retry.hidden = true;
+      ph.appendChild(st); ph.appendChild(prog); ph.appendChild(retry);
       var v = document.createElement("video"); v.controls = true; v.playsInline = true; v.preload = "auto";
-      row.appendChild(btn); row.appendChild(prog); row.appendChild(st);
-      s.appendChild(h); s.appendChild(meta); s.appendChild(row); s.appendChild(v);
+      s.appendChild(h); s.appendChild(meta); s.appendChild(ph); s.appendChild(v);
       app.appendChild(s);
-      btn.addEventListener("click", function () { load(c, btn, prog, st, v); });
       v.addEventListener("play", function () { document.querySelectorAll("video").forEach(function (o) { if (o !== v) o.pause(); }); });
+      var it = { c: c, ph: ph, st: st, prog: prog, retry: retry, v: v };
+      retry.addEventListener("click", function () { load(it); });
+      return it;
     });
     app.hidden = false;
     if (location.hash) { var t = document.getElementById(location.hash.slice(1)); if (t) t.scrollIntoView(); }
+    (async function () { for (var i = 0; i < items.length; i++) await load(items[i]); })();
   }
 
-  async function load(c, btn, prog, st, v) {
-    btn.disabled = true; prog.style.display = "block"; prog.value = 0; st.className = "status"; st.textContent = "下載中…";
+  async function load(it) {
+    var c = it.c, st = it.st, prog = it.prog;
+    it.retry.hidden = true; prog.hidden = false; prog.value = 0;
+    st.className = "status"; st.textContent = "下載中… 0%";
     try {
       var res = await fetch(c.src);
       if (!res.ok || !res.body) throw new Error("fetch");
@@ -140,14 +146,13 @@
       chunks = null;
       st.textContent = "解密中…";
       var plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(c.iv) }, KEY, buf);
-      v.src = URL.createObjectURL(new Blob([plain], { type: "video/mp4" }));
-      v.classList.add("ready");
-      btn.remove(); prog.remove();
-      st.textContent = "";
+      it.v.src = URL.createObjectURL(new Blob([plain], { type: "video/mp4" }));
+      it.v.classList.add("ready");
+      it.ph.remove();
     } catch (e) {
       st.className = "status err";
-      st.textContent = "載入失敗，請檢查網路連線後再按一次。";
-      btn.disabled = false; prog.style.display = "none";
+      st.textContent = "載入失敗，請檢查網路連線。";
+      prog.hidden = true; it.retry.hidden = false;
     }
   }
 })();
