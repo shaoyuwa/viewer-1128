@@ -51,8 +51,8 @@
 <main>
   <form class="gate" id="gate" autocomplete="off">
     <h1>此頁面受密碼保護</h1>
-    <p>請輸入通關密碼。</p>
-    <label for="pw">通關密碼</label>
+    <p>請輸入家裡電話。</p>
+    <label for="pw">家裡電話</label>
     <input id="pw" type="password" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" required>
     <button id="go" type="submit">進入</button>
     <div class="msg" id="msg" role="status" aria-live="polite"></div>
@@ -71,8 +71,10 @@
 
   $("gate").addEventListener("submit", async function (ev) {
     ev.preventDefault();
-    var pw = $("pw").value.trim();
+    var pw = $("pw").value.normalize("NFKC").trim();
     if (!pw) return;
+    var digits = pw.replace(/\D/g, "");
+    var cands = [pw, digits, digits.slice(-7)].filter(function (x, i, a) { return x && a.indexOf(x) === i; });
     $("go").disabled = true;
     setMsg("驗證中，請稍候（約需數秒）…");
     try {
@@ -81,16 +83,17 @@
       if (!res.ok) throw new Error("fetch");
       var h = await res.json();
       var k = h.kdf;
-      var raw = await hashwasm.argon2id({ password: pw, salt: b64(k.salt), parallelism: k.parallelism, iterations: k.iterations, memorySize: k.memorySize, hashLength: k.hashLength, outputType: "binary" });
-      var key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
-      var plain;
-      try {
-        plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(h.iv) }, key, b64(h.ct));
-      } catch (e) { throw new Error("badpw"); }
+      var key = null, plain = null;
+      for (var ci = 0; ci < cands.length && !plain; ci++) {
+        var raw = await hashwasm.argon2id({ password: cands[ci], salt: b64(k.salt), parallelism: k.parallelism, iterations: k.iterations, memorySize: k.memorySize, hashLength: k.hashLength, outputType: "binary" });
+        key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+        try { plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(h.iv) }, key, b64(h.ct)); } catch (e) { plain = null; }
+      }
+      if (!plain) throw new Error("badpw");
       KEY = key;
       render(JSON.parse(new TextDecoder().decode(plain)));
     } catch (e) {
-      var t = e.message === "badpw" ? "通關密碼不正確，請再試一次。"
+      var t = e.message === "badpw" ? "號碼不正確，請再試一次。"
             : e.message === "nocrypto" ? "這個瀏覽器不支援解密功能，請改用最新版的 Chrome、Safari、Edge 或 Firefox。"
             : "載入失敗，請檢查網路連線後再試一次。";
       setMsg(t, true);
